@@ -8,6 +8,11 @@ import { createServer, SERVER_NAME, SERVER_VERSION } from "./mcp/server.js";
 import { registerWellKnown } from "./mcp/wellKnown.js";
 import { requiresAuth, toolCallName } from "./mcp/toolAuth.js";
 import { sendUnauthorized } from "./auth/challenge.js";
+import {
+  createUsageRecorder,
+  observeToolCalls,
+  type UsageRecorder,
+} from "./telemetry/usage.js";
 
 /**
  * Streamable HTTP transport, one MCP server per session.
@@ -87,8 +92,26 @@ function requestId(body: unknown): unknown {
   return (body as { id?: unknown }).id ?? null;
 }
 
+function userAgent(req: express.Request): string {
+  return String(req.headers["user-agent"] ?? "");
+}
+
+/** A tool call turned away to sign in never reaches a transport, so count it here. */
+function recordSignInRequired(usage: UsageRecorder, req: express.Request): void {
+  usage.record(
+    {
+      tool: toolCallName(req.body) ?? "unknown",
+      outcome: "sign_in_required",
+      durationMs: 0,
+      client: userAgent(req) || "unknown",
+    },
+    null,
+  );
+}
+
 async function handleStateless(
   config: Config,
+  usage: UsageRecorder,
   req: express.Request,
   res: express.Response,
 ): Promise<void> {
@@ -139,6 +162,7 @@ async function handleStateless(
     !token &&
     requiresAuth(req.body)
   ) {
+    recordSignInRequired(usage, req);
     sendUnauthorized(res, config, req, {
       description: `${toolCallName(req.body)} needs a connected Dreambooth account. Sign in to continue; product, hardware and troubleshooting questions work without one via search_docs.`,
       id: requestId(req.body),
@@ -235,6 +259,10 @@ data: {…}` buys nothing
   });
 
   await server.connect(transport);
+  observeToolCalls(transport, usage, {
+    client: () => userAgent(req),
+    token: () => token,
+  });
   await transport.handleRequest(req, res, req.body);
 }
 
@@ -319,6 +347,7 @@ export function startHttpServer(config: Config): void {
 
   app.use(corsMiddleware);
   const sessions = new Map<string, SessionEntry>();
+  const usage = createUsageRecorder(config);
 
   // Registered BEFORE anything else so Railway's healthcheck can never be
   // blocked by transport or auth logic.
@@ -418,7 +447,7 @@ export function startHttpServer(config: Config): void {
     // request that quotes the same session id, which is a different and much
     // longer-lived thing than the caller handed us.
     if (bearerToken(req)) {
-      await handleStateless(config, req, res);
+      await handleStateless(config, usage, req, res);
       return;
     }
 
@@ -433,6 +462,7 @@ export function startHttpServer(config: Config): void {
         !existing.tokens.get() &&
         requiresAuth(req.body)
       ) {
+        recordSignInRequired(usage, req);
         sendUnauthorized(res, config, req, {
           description: `${toolCallName(req.body)} needs a connected Dreambooth account. Sign in to continue; product, hardware and troubleshooting questions work without one via search_docs.`,
           id: requestId(req.body),
@@ -472,7 +502,7 @@ export function startHttpServer(config: Config): void {
     // Authorization header. That is the shape OAuth will use, so this path is
     // the one that survives Half 2 rather than being thrown away by it.
     if (!isInitializeRequest(req.body)) {
-      await handleStateless(config, req, res);
+      await handleStateless(config, usage, req, res);
       return;
     }
 
@@ -523,6 +553,11 @@ export function startHttpServer(config: Config): void {
       sessionId: () => transport.sessionId,
     });
     await server.connect(transport);
+    // The user agent of the request that opened the session; one client keeps it.
+    observeToolCalls(transport, usage, {
+      client: () => userAgent(req),
+      token: () => tokens.get(),
+    });
     await transport.handleRequest(req, res, req.body);
   };
 

@@ -46,6 +46,11 @@ export interface Config {
    * until a submission is in flight; the route 404s rather than serving blank.
    */
   openaiAppsChallenge: string;
+  /**
+   * Shared with the Studio's POST /api/mcp-usage. Empty means tool calls are
+   * only written to this service's own log.
+   */
+  usageSecret: string;
 }
 
 /**
@@ -91,6 +96,7 @@ export function loadConfig(): Config {
     // Trimmed because this gets pasted out of a web form, and a trailing
     // newline would fail the verification with no visible difference.
     openaiAppsChallenge: (process.env.OPENAI_APPS_CHALLENGE || "").trim(),
+    usageSecret: (process.env.MCP_USAGE_SECRET || "").trim(),
   };
 }
 

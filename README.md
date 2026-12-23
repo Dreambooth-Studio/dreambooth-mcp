@@ -74,6 +74,17 @@ numbers and no way to tell which is right.
 Also permanently out of scope: withdrawals, payout accounts, MFA/step-up,
 subscription token regeneration, and anything under `/api/admin`.
 
+## Usage log
+
+Each tool call is reported to the Studio (`POST /api/mcp-usage`), which stores
+one row: the tool, the calling app, whether it worked, how long it took, and the
+account. **Never the arguments, the reply or error text.** Crawlers and uptime
+checks are dropped by user agent. Super admins read it at
+`/dashboard/analytics/funnel`.
+
+It needs `MCP_USAGE_SECRET`, the same value as in the Studio. Without it, calls
+are only written to this service's own log. See `src/telemetry/usage.ts`.
+
 ## Run it
 
 ```bash
@@ -146,6 +157,7 @@ Dockerfile, no CI, and no volume — this service is stateless.
 
 Set `DREAMBOOTH_API_URL` and `ALLOWED_HOSTS`. There is no token to configure.
 Leave `MCP_DIAGNOSTICS` unset in production — see the tools section.
+`MCP_USAGE_SECRET` turns on the usage log (above).
 `OPENAI_APPS_CHALLENGE` is set only while a directory submission is in flight —
 see [`docs/chatgpt-listing.md`](docs/chatgpt-listing.md).
 
